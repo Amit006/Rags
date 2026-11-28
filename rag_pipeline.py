@@ -25,7 +25,7 @@ Pre-seeded with the RAG failure modes reference text on import.
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Any, Callable, TypedDict, cast
 
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -48,10 +48,12 @@ embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
 
 
 # ── Document stores ────────────────────────────────────────────────────────────
-# document_store  — raw list kept for BM25 (BM25Retriever.from_documents needs it)
-# _faiss_store    — FAISS dense index; None until the first document is ingested
+# document_store   — raw list; source of truth for BM25 rebuilds
+# _faiss_store     — FAISS dense index; None until the first document is ingested
+# _bm25_retriever  — cached BM25 index; rebuilt only in add_documents(), not per query
 document_store: list[Document] = []
 _faiss_store: FAISS | None = None
+_bm25_retriever: BM25Retriever | None = None
 
 
 def _rrf_merge(ranked_lists: list[list[Document]], k: int = 60) -> list[Document]:
@@ -82,8 +84,10 @@ def add_documents(docs: list[Document]) -> None:
     Call this instead of document_store.extend() so both stores stay in sync.
     On the first call, FAISS.from_documents() builds a fresh index.
     Subsequent calls use FAISS.add_documents() to append incrementally.
+    BM25 is rebuilt from the full document_store after every batch so the
+    cached retriever stays consistent without a per-query rebuild.
     """
-    global _faiss_store
+    global _faiss_store, _bm25_retriever
     if not docs:
         return
     document_store.extend(docs)
@@ -91,6 +95,7 @@ def add_documents(docs: list[Document]) -> None:
         _faiss_store = FAISS.from_documents(docs, embeddings)
     else:
         _faiss_store.add_documents(docs)
+    _bm25_retriever = BM25Retriever.from_documents(document_store, k=6)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -100,7 +105,7 @@ def add_documents(docs: list[Document]) -> None:
 
 class IngestionState(TypedDict):
     raw_text: str          # full document text (input)
-    metadata: dict         # provenance: source, date, author (input)
+    metadata: dict[str, Any]  # provenance: source, date, author (input)
     chunks: list[Document] # populated by chunk_node (output)
 
 
@@ -150,7 +155,7 @@ class QueryState(TypedDict):
     answer: str                       # Claude's response (output)
 
 
-def retrieve_node(state: QueryState) -> dict:
+def retrieve_node(state: QueryState) -> dict[str, list[Document]]:
     """
     Stage 3 — Hybrid retrieval: FAISS dense + BM25 sparse, fused via RRF.
 
@@ -168,19 +173,20 @@ def retrieve_node(state: QueryState) -> dict:
       Previous implementation used BM25 only. This now fuses dense + sparse,
       the production upgrade described in the RAG failure modes reference.
 
-    Failure mode MITIGATED: 'Top-K Miscalibration'
+    Failure mode MITIGATED: 'Top-K miss calibration'
       Each retriever fetches k=6; after RRF deduplication we cap at 5.
       The cap prevents context window pollution / lost-in-the-middle.
 
     Falls back to BM25-only when _faiss_store is None (before first ingest).
     """
-    if not document_store:
+    if not document_store or _bm25_retriever is None:
         return {"retrieved_chunks": []}
 
-    bm25_hits = BM25Retriever.from_documents(document_store, k=6).invoke(state["query"])
+    bm25_hits = _bm25_retriever.invoke(state["query"])
 
     if _faiss_store is not None:
-        faiss_hits = _faiss_store.similarity_search(state["query"], k=6)
+        search = cast(Callable[[str, int], list[Document]], _faiss_store.similarity_search)
+        faiss_hits = search(state["query"], 6)
         # Fuse both ranked lists with Reciprocal Rank Fusion
         retrieved = _rrf_merge([bm25_hits, faiss_hits])
     else:
@@ -189,7 +195,7 @@ def retrieve_node(state: QueryState) -> dict:
     return {"retrieved_chunks": retrieved[:5]}   # cap to avoid context window pollution
 
 
-def generate_node(state: QueryState) -> dict:
+def generate_node(state: QueryState) -> dict[str, Any]:
     """
     Stage 4 — Generation using Claude Haiku (via langchain-anthropic).
 
@@ -201,7 +207,7 @@ def generate_node(state: QueryState) -> dict:
       Each chunk is labelled with its source so Claude can surface conflicts
       rather than silently choosing one version.
     """
-    llm = ChatAnthropic(model="claude-haiku-4-5", temperature=0)
+    llm = ChatAnthropic(model="claude-haiku-5-5")
 
     # Build the context string — each chunk labelled for citation
     context = "\n\n---\n\n".join(
@@ -224,7 +230,15 @@ def generate_node(state: QueryState) -> dict:
     ]
 
     response = llm.invoke(messages)
-    return {"answer": response.content}
+    content = response.content
+    if isinstance(content, list):
+        answer = " ".join(
+            block["text"] for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+    else:
+        answer = content
+    return {"answer": answer}
 
 
 def _build_query_graph():

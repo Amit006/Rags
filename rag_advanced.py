@@ -63,13 +63,23 @@ contextual_store: list[Document] = []
 # ── Shared LLM instance ───────────────────────────────────────────────────────
 # Claude Haiku: fast and cheap — ideal for the helper calls in Techniques B & C
 # and the grounding / retrieval checks in the Diagnostic Protocol.
-_llm = ChatAnthropic(model="claude-haiku-4-5", temperature=0)
+_llm = ChatAnthropic(model="claude-haiku-5-5")
 
 
 # ── Utility ───────────────────────────────────────────────────────────────────
 
 def _content_hash(doc: Document) -> str:
     return hashlib.md5(doc.page_content.encode()).hexdigest()
+
+
+def _extract_text(content) -> str:
+    """Extract plain text from a Claude response content (str or list of blocks)."""
+    if isinstance(content, list):
+        return " ".join(
+            block["text"] for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+    return content
 
 
 def _dedup(docs: list[Document]) -> list[Document]:
@@ -206,7 +216,7 @@ def contextualize_node(state: ContextualIngestState) -> dict:
                 f"Excerpt to describe:\n{chunk.page_content[:400]}"
             )),
         ]
-        context_sentence = _llm.invoke(messages).content.strip()
+        context_sentence = _extract_text(_llm.invoke(messages).content).strip()
 
         enriched_content = f"[Context: {context_sentence}]\n\n{chunk.page_content}"
         enriched_chunk = Document(
@@ -276,7 +286,7 @@ def rewrite_query_node(state: AdvancedQueryState) -> dict:
         )),
         HumanMessage(content=f"Original question: {state['query']}"),
     ]
-    response = _llm.invoke(messages).content.strip()
+    response = _extract_text(_llm.invoke(messages).content).strip()
 
     # Parse the numbered list
     queries = []
@@ -374,7 +384,15 @@ def generate_node_advanced(state: AdvancedQueryState) -> dict:
         HumanMessage(content=f"Context:\n{context}\n\nQuestion: {state['query']}"),
     ]
     response = _llm.invoke(messages)
-    return {"answer": response.content}
+    content = response.content
+    if isinstance(content, list):
+        answer = " ".join(
+            block["text"] for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+    else:
+        answer = content
+    return {"answer": answer}
 
 
 def _copy_retrieved_to_final(state: AdvancedQueryState) -> dict:
@@ -489,7 +507,7 @@ def generate_node_diag(state: DiagnosticState) -> dict:
         )),
         HumanMessage(content=f"Context:\n{context}\n\nQuestion: {state['query']}"),
     ]
-    return {"answer": _llm.invoke(messages).content}
+    return {"answer": _extract_text(_llm.invoke(messages).content)}
 
 
 def check_retrieval_node(state: DiagnosticState) -> dict:
@@ -524,7 +542,7 @@ def check_retrieval_node(state: DiagnosticState) -> dict:
             f"Retrieved chunks:\n{chunks_text}"
         )),
     ]
-    response = _llm.invoke(messages).content.strip()
+    response = _extract_text(_llm.invoke(messages).content).strip()
     # Extract the verdict from the first word/line
     first_line = response.splitlines()[0].strip().upper()
     if first_line.startswith("YES"):
@@ -566,7 +584,7 @@ def check_grounding_node(state: DiagnosticState) -> dict:
             f"Context that was provided to generate the answer:\n{context}"
         )),
     ]
-    response = _llm.invoke(messages).content.strip()
+    response = _extract_text(_llm.invoke(messages).content).strip()
     first_line = response.splitlines()[0].strip().upper()
     if first_line.startswith("GROUNDED"):
         verdict = "GROUNDED"

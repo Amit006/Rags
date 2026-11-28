@@ -39,7 +39,7 @@ def load_index():
 
 def hybrid_search(store: FAISS, chunks: list[Document], query: str, k: int = 4):
     """Dense (FAISS) + sparse (BM25) merged with Reciprocal Rank Fusion."""
-    dense = store.similarity_search(query, k=k * 2)
+    dense: list[Document] = store.similarity_search(query, k=k * 2)
     bm25 = BM25Retriever.from_documents(chunks, k=k * 2).invoke(query)
 
     scores: dict[str, float] = {}
@@ -49,7 +49,7 @@ def hybrid_search(store: FAISS, chunks: list[Document], query: str, k: int = 4):
             key = doc.page_content
             by_key[key] = doc
             scores[key] = scores.get(key, 0.0) + 1.0 / (60 + rank)  # RRF, c=60
-    top = sorted(scores, key=scores.get, reverse=True)[:k]
+    top = sorted(scores, key=lambda key: scores[key], reverse=True)[:k]
     return [by_key[t] for t in top]
 
 

@@ -11,10 +11,29 @@ wheels/
 
 # Environment variables (secrets)
 .env
+.env.*
+!.env.example
 
 # Runtime-generated FAISS index
 faiss_index/
 
+# Temporary files
+*.tmp
+body.json
+
 # IDE / agent tooling
 .agents/
 .claude/
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Large dataset files (not for version control)
+data/
+
+# Logs
+*.log
+uvicorn*.log

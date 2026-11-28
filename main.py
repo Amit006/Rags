@@ -2,11 +2,17 @@ import threading
 from typing import Annotated, Any
 from unittest import skip
 
+from dotenv import load_dotenv
+load_dotenv()
+
 from fastapi import FastAPI, Query, HTTPException  # type: ignore[reportUnknownVariableType]
 from pydantic import BaseModel  # type: ignore[reportUnknownVariableType]
 
 # RAG pipeline (LangChain + LangGraph + Anthropic) — see rag_pipeline.py
 from rag_pipeline import document_store, ingest_graph, query_graph, add_documents
+
+# News dataset loader — see rag_news_loader.py
+from rag_news_loader import load_news_documents, available_categories
 
 # Advanced RAG techniques — see rag_advanced.py
 from rag_advanced import (
@@ -556,3 +562,69 @@ async def rag_stores():
             "endpoint": "POST /rag/ingest/contextual",
         },
     }
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# NEWS DATASET ENDPOINTS — HuffPost News Category Dataset (209K articles)
+#
+#   POST /news/ingest    Load articles from data/ into the RAG pipeline
+#   GET  /news/categories  List all 42 available categories
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+class NewsIngestRequest(BaseModel):
+    limit: int = 500
+    categories: list[str] | None = None
+
+
+@app.post("/news/ingest", tags=["News Dataset"])
+async def news_ingest(req: NewsIngestRequest):
+    """
+    Load articles from the local HuffPost news dataset into the RAG pipeline.
+
+    - **limit**: max articles to load (default 500; full dataset is 209K)
+    - **categories**: optional filter, e.g. ["POLITICS", "TECH"] — null means all
+
+    Articles are chunked and added to document_store via the standard ingest_graph,
+    so they are immediately queryable via POST /rag/query or /rag/query/advanced.
+    """
+    if req.limit < 1 or req.limit > 5000:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 5000")
+
+    try:
+        docs = load_news_documents(limit=req.limit, categories=req.categories)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+    if not docs:
+        raise HTTPException(
+            status_code=400,
+            detail="No articles matched the given category filter.",
+        )
+
+    chunks_added = 0
+    for doc in docs:
+        result = ingest_graph.invoke({
+            "raw_text": doc.page_content,
+            "metadata": doc.metadata,
+            "chunks": [],
+        })
+        add_documents(result["chunks"])
+        chunks_added += len(result["chunks"])
+
+    return {
+        "articles_loaded": len(docs),
+        "chunks_added": chunks_added,
+        "total_chunks_in_store": len(document_store),
+        "categories_filter": req.categories,
+    }
+
+
+@app.get("/news/categories", tags=["News Dataset"])
+async def news_categories():
+    """List all 42 unique categories available in the news dataset."""
+    try:
+        cats = available_categories()
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return {"total": len(cats), "categories": cats}
