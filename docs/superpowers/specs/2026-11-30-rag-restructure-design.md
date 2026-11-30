@@ -1,15 +1,15 @@
 # RAG Restructure Design — All Types, Folder-per-Type
 
 **Date:** 2026-11-30  
-**Scope:** Restructure the Rags project so every RAG type lives in its own folder under a `rag/` package. Migrate existing code, implement 6 new RAG types, rewire `main.py`.
+**Scope:** Restructure the Rags project so every RAG type lives in its own folder directly inside the `Rags/` root. No wrapping `rag/` package. Migrate existing code, implement 6 new RAG types, rewire `main.py`.
 
 ---
 
 ## 1. Goals
 
-- One folder per RAG type inside `c:\Users\nayek\Documents\Work\Rags\rag\`
-- A `shared/` folder for code imported by multiple types
-- All 13 RAG types exposed as FastAPI endpoints in `main.py` (which stays at the project root)
+- One folder per RAG type directly inside `c:\Users\nayek\Documents\Work\Rags\`
+- A `shared/` folder at the same level for code imported by multiple types
+- All 13 RAG types exposed as FastAPI endpoints in `main.py` (at the project root)
 - Existing files (`rag_pipeline.py`, `rag_advanced.py`, `rag_faiss.py`) deleted after migration
 
 ---
@@ -18,58 +18,57 @@
 
 ```
 Rags/
-  rag/
+  shared/
     __init__.py
-    shared/
-      __init__.py
-      embeddings.py          # HuggingFaceEmbeddings singleton (all-MiniLM-L6-v2)
-      stores.py              # global document_store, InMemoryStore, FAISS, BM25
-      utils.py               # _extract_text, _rrf_merge, _dedup, _content_hash, llm()
-    naive/
-      __init__.py
-      pipeline.py            # BM25-only: chunk → retrieve → generate
+    embeddings.py          # HuggingFaceEmbeddings singleton (all-MiniLM-L6-v2)
+    stores.py              # global document_store, InMemoryStore, FAISS, BM25
+    utils.py               # _extract_text, _rrf_merge, _dedup, _content_hash, llm()
+  naive/
+    __init__.py
+    pipeline.py            # BM25-only: chunk → retrieve → generate
     hybrid/
-      __init__.py
-      pipeline.py            # BM25 + FAISS + RRF (from rag_pipeline.py)
-    parent_document/
-      __init__.py
-      pipeline.py            # 128-tok child index → 1024-tok parent return
-    contextual_chunking/
-      __init__.py
-      pipeline.py            # Claude-generated 1-sentence context prefix per chunk
-    query_rewriting/
-      __init__.py
-      pipeline.py            # 3-variant query expansion + multi-BM25 merge
-    hyde/
-      __init__.py
-      pipeline.py            # Hypothetical Document Embeddings (NEW)
-    corrective/
-      __init__.py
-      pipeline.py            # CRAG — grade docs, re-retrieve if below threshold (NEW)
-    self_rag/
-      __init__.py
-      pipeline.py            # Decide to retrieve, reflect on relevance + grounding (NEW)
-    agentic/
-      __init__.py
-      pipeline.py            # LangGraph ReAct agent with search tool (NEW)
-    multi_hop/
-      __init__.py
-      pipeline.py            # Iterative retrieval — each hop seeds next query (NEW)
-    adaptive/
-      __init__.py
-      pipeline.py            # Classify query complexity → route to pipeline (NEW)
-    diagnostic/
-      __init__.py
-      pipeline.py            # Failure tracing: retrieval + grounding verdicts
-  main.py                    # FastAPI, APIRouter per type (stays at root)
-  rag_news_loader.py         # Unchanged
+  hybrid/
+    __init__.py
+    pipeline.py            # BM25 + FAISS + RRF (from rag_pipeline.py)
+  parent_document/
+    __init__.py
+    pipeline.py            # 128-tok child index → 1024-tok parent return
+  contextual_chunking/
+    __init__.py
+    pipeline.py            # Claude-generated 1-sentence context prefix per chunk
+  query_rewriting/
+    __init__.py
+    pipeline.py            # 3-variant query expansion + multi-BM25 merge
+  hyde/
+    __init__.py
+    pipeline.py            # Hypothetical Document Embeddings (NEW)
+  corrective/
+    __init__.py
+    pipeline.py            # CRAG — grade docs, re-retrieve if below threshold (NEW)
+  self_rag/
+    __init__.py
+    pipeline.py            # Decide to retrieve, reflect on relevance + grounding (NEW)
+  agentic/
+    __init__.py
+    pipeline.py            # LangGraph ReAct agent with search tool (NEW)
+  multi_hop/
+    __init__.py
+    pipeline.py            # Iterative retrieval — each hop seeds next query (NEW)
+  adaptive/
+    __init__.py
+    pipeline.py            # Classify query complexity → route to pipeline (NEW)
+  diagnostic/
+    __init__.py
+    pipeline.py            # Failure tracing: retrieval + grounding verdicts
+  main.py                  # FastAPI, APIRouter per type (stays at root)
+  rag_news_loader.py       # Unchanged
   docs/
-    superpowers/specs/       # This file lives here
+    superpowers/specs/     # This file lives here
 ```
 
 ---
 
-## 3. Shared Module (`rag/shared/`)
+## 3. Shared Module (`shared/`)
 
 ### `embeddings.py`
 Single `HuggingFaceEmbeddings` instance (`all-MiniLM-L6-v2`, 384-dim).  
@@ -96,7 +95,7 @@ Global shared state all types read from:
 
 ## 4. RAG Types
 
-### 4.1 Naive (`rag/naive/`)
+### 4.1 Naive (`naive/`)
 **Concept:** The simplest possible RAG — BM25 keyword retrieval only, no dense embeddings.
 
 **LangGraph:** `START → chunk → retrieve(BM25) → generate → END`
@@ -106,7 +105,7 @@ Global shared state all types read from:
 
 ---
 
-### 4.2 Hybrid (`rag/hybrid/`)
+### 4.2 Hybrid (`hybrid/`)
 **Concept:** Fuse BM25 sparse and FAISS dense retrieval via Reciprocal Rank Fusion.  
 Migrated from `rag_pipeline.py`.
 
@@ -120,7 +119,7 @@ Migrated from `rag_pipeline.py`.
 
 ---
 
-### 4.3 Parent Document (`rag/parent_document/`)
+### 4.3 Parent Document (`parent_document/`)
 **Concept:** Index small (128-tok) child chunks for precision; return large (1024-tok) parent sections to the LLM for context richness.  
 Migrated from `rag_advanced.py` Technique A.
 
@@ -132,7 +131,7 @@ Migrated from `rag_advanced.py` Technique A.
 
 ---
 
-### 4.4 Contextual Chunking (`rag/contextual_chunking/`)
+### 4.4 Contextual Chunking (`contextual_chunking/`)
 **Concept:** Use Claude Haiku to prepend a 1-sentence context summary to each chunk before indexing (Anthropic contextual retrieval).  
 Migrated from `rag_advanced.py` Technique B.
 
@@ -144,7 +143,7 @@ Migrated from `rag_advanced.py` Technique B.
 
 ---
 
-### 4.5 Query Rewriting (`rag/query_rewriting/`)
+### 4.5 Query Rewriting (`query_rewriting/`)
 **Concept:** Claude Haiku rewrites the user query into 3 variants (acronyms, synonyms, sub-questions). BM25 runs on each; results merge and deduplicate.  
 Migrated from `rag_advanced.py` Technique C.
 
@@ -153,7 +152,7 @@ Migrated from `rag_advanced.py` Technique C.
 
 ---
 
-### 4.6 HyDE (`rag/hyde/`)
+### 4.6 HyDE (`hyde/`)
 **Concept:** Instead of embedding the raw query, ask Claude to generate a *hypothetical* answer to the question, then embed that hypothetical answer and use it for FAISS retrieval. Hypothetical answers are closer in embedding space to real document chunks than raw questions.
 
 **LangGraph:** `START → generate_hypothesis → embed_and_retrieve(FAISS) → generate → END`
@@ -168,7 +167,7 @@ Nodes:
 
 ---
 
-### 4.7 Corrective RAG (`rag/corrective/`)
+### 4.7 Corrective RAG (`corrective/`)
 **Concept:** After retrieval, grade each chunk for relevance (Claude Haiku). If all chunks are irrelevant, reformulate the query and retrieve again (up to 2 retries). Only generate once a relevance threshold is met or retries are exhausted.
 
 **LangGraph:**
@@ -192,7 +191,7 @@ Response includes: `answer`, `relevance_grades`, `query_rewritten: bool`, `rewri
 
 ---
 
-### 4.8 Self-RAG (`rag/self_rag/`)
+### 4.8 Self-RAG (`self_rag/`)
 **Concept:** The LLM uses special reflection tokens to decide:
 1. **IsREL** — is the retrieved chunk relevant to the query?
 2. **IsSUP** — is the generated answer supported by the chunk?
@@ -219,7 +218,7 @@ Response includes: `answer`, `reflection_tokens: {is_rel, is_sup, is_use}`, `ret
 
 ---
 
-### 4.9 Agentic RAG (`rag/agentic/`)
+### 4.9 Agentic RAG (`agentic/`)
 **Concept:** A LangGraph ReAct agent that has a `search_documents` tool. The agent decides when to search and what to search for, can search multiple times with different queries, and synthesizes findings into a final answer.
 
 **LangGraph:** `create_react_agent(llm, tools=[search_documents_tool])`
@@ -236,7 +235,7 @@ Response includes: `answer`, `tool_calls: list[{query, chunks_found}]`, `iterati
 
 ---
 
-### 4.10 Multi-hop RAG (`rag/multi_hop/`)
+### 4.10 Multi-hop RAG (`multi_hop/`)
 **Concept:** For complex questions requiring chained reasoning. Each hop retrieves context, the LLM extracts a sub-answer or bridge entity, and that entity seeds the next retrieval. Continues until the LLM determines the question is fully answered or max hops (3) are reached.
 
 **LangGraph:**
@@ -260,7 +259,7 @@ Response includes: `answer`, `hops: [{query, bridge_entity, chunks_found}]`, `to
 
 ---
 
-### 4.11 Adaptive RAG (`rag/adaptive/`)
+### 4.11 Adaptive RAG (`adaptive/`)
 **Concept:** Classify the incoming query's complexity first, then route it to the appropriate pipeline:
 - **Simple** (factual, one entity) → Naive RAG
 - **Medium** (multi-concept, comparative) → Hybrid RAG
@@ -285,7 +284,7 @@ Response includes: `answer`, `classification: {complexity, reasoning}`, `pipelin
 
 ---
 
-### 4.12 Diagnostic (`rag/diagnostic/`)
+### 4.12 Diagnostic (`diagnostic/`)
 **Concept:** Trace a bad answer backward through the pipeline to identify the failure stage.  
 Migrated from `rag_advanced.py` Diagnostic Protocol.
 
@@ -300,8 +299,8 @@ Migrated from `rag_advanced.py` Diagnostic Protocol.
 
 ```python
 from fastapi import FastAPI
-from rag.hybrid.pipeline   import router as hybrid_router
-from rag.naive.pipeline    import router as naive_router
+from hybrid.pipeline   import router as hybrid_router
+from naive.pipeline    import router as naive_router
 # ... one import per type
 # Each pipeline.py exposes: router = APIRouter(prefix="/rag/<type>", tags=["<Type> RAG"])
 
@@ -322,11 +321,12 @@ Top-level shared endpoints remain directly in `main.py`:
 ## 6. Migration Plan
 
 **Files to migrate (then delete):**
+
 | Old file | New location |
 |---|---|
-| `rag_pipeline.py` | split into `rag/shared/stores.py` + `rag/hybrid/pipeline.py` |
-| `rag_advanced.py` | split into `rag/parent_document/`, `rag/contextual_chunking/`, `rag/query_rewriting/`, `rag/diagnostic/` |
-| `rag_faiss.py` | `rag/naive/pipeline.py` (upgraded to FastAPI router) |
+| `rag_pipeline.py` | split into `shared/stores.py` + `hybrid/pipeline.py` |
+| `rag_advanced.py` | split into `parent_document/`, `contextual_chunking/`, `query_rewriting/`, `diagnostic/` |
+| `rag_faiss.py` | `naive/pipeline.py` (upgraded to FastAPI router) |
 
 **Files to keep unchanged:**
 - `rag_news_loader.py`
@@ -338,8 +338,8 @@ Top-level shared endpoints remain directly in `main.py`:
 
 ## 7. Implementation Order
 
-1. Create `rag/` package skeleton (all folders + `__init__.py` files)
-2. Write `rag/shared/` (embeddings, stores, utils) — foundation for everything
+1. Create folder skeleton (all 13 type folders + `shared/`, each with `__init__.py`)
+2. Write `shared/` (embeddings, stores, utils) — foundation for everything
 3. Migrate `hybrid/` (most complex existing code, proves shared store works)
 4. Migrate `naive/`, `parent_document/`, `contextual_chunking/`, `query_rewriting/`, `diagnostic/`
 5. Implement new types: `hyde/`, `corrective/`, `self_rag/`, `agentic/`, `multi_hop/`, `adaptive/`
