@@ -40,7 +40,7 @@ def _content_hash(doc: Document) -> str:
 
 
 def llm() -> ChatAnthropic:
-    return ChatAnthropic(model="claude-haiku-5-5")
+    return ChatAnthropic(model="claude-sonnet-5-5")
 
 
 def chunk_text(
