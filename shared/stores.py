@@ -3,6 +3,10 @@ import hashlib
 from langchain_core.documents import Document
 from langchain_community.retrievers import BM25Retriever
 from langchain_community.vectorstores import FAISS
+from langchain_community.cross_encoders import HuggingFaceCrossEncoder
+from langchain_community.document_compressors.cross_encoder import CrossEncoderReranker
+from langchain.retrievers.contextual_compression import ContextualCompressionRetriever
+from langchain_community.retrievers import EnsembleRetriever
 from langgraph.store.memory import InMemoryStore
 from shared.embeddings import embeddings
 
@@ -33,7 +37,7 @@ Embedding Mismatch: General-purpose embedding models fail on niche legal, medica
 
 No Hybrid Search: Pure dense retrieval misses exact keyword and ID lookups like error codes and part numbers. Implement hybrid search fusing BM25 sparse lexical search and dense vector search via Reciprocal Rank Fusion (RRF).
 
-No Re-ranker: Relying purely on embedding vector cosine distance prioritises semantic angle over exact precision. Add a cross-encoder re-ranker like Cohere Rerank or BGE-Reranker as a second-stage filter on the top 50 chunks to narrow down to the top 5.
+No Re-ranker: Relying purely on embedding vector cosine distance prioritises semantic angle over exact precision. Add a cross-encoder re-ranker like BGE-Reranker as a second-stage filter on the top 50 chunks to narrow down to the top 5.
 
 Top-K Miscalibration: Top-K too low misses relevant data. Top-K too high causes context window pollution and the lost-in-the-middle effect where the LLM ignores middle chunks. Use dynamic top-K or threshold-based filtering that discards chunks below a similarity score cutoff.
 
@@ -70,3 +74,19 @@ def _seed_document_store() -> None:
 
 
 _seed_document_store()
+
+_cross_encoder: HuggingFaceCrossEncoder | None = None
+
+
+def get_reranker(top_n: int = 5) -> CrossEncoderReranker:
+    global _cross_encoder
+    if _cross_encoder is None:
+        _cross_encoder = HuggingFaceCrossEncoder(model_name="BAAI/bge-reranker-base")
+    return CrossEncoderReranker(model=_cross_encoder, top_n=top_n)
+
+
+def get_reranked_retriever(base_retriever, top_n: int = 5) -> ContextualCompressionRetriever:
+    return ContextualCompressionRetriever(
+        base_compressor=get_reranker(top_n=top_n),
+        base_retriever=base_retriever,
+    )
